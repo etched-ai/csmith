@@ -34,6 +34,9 @@
 #include "DefaultProgramGenerator.h"
 #include <cassert>
 #include <sstream>
+// cerr/exit are used by the wrapper.h write-failure check in goGenerator().
+#include <iostream>
+#include <cstdlib>
 #include "RandomNumber.h"
 #include "AbsRndNumGenerator.h"
 #include "DefaultOutputMgr.h"
@@ -87,8 +90,22 @@ DefaultProgramGenerator::goGenerator()
 	if (CGOptions::identify_wrappers()) {
 		ofstream ofile;
 		ofile.open("wrapper.h");
+		// Check the stream. Neither the open nor the write was checked, so on a
+		// read-only or full working directory csmith exited 0 having emitted a
+		// test program that #includes a "wrapper.h" that does not exist (or is
+		// truncated). The compiler under test then fails to build it, and the
+		// failure is indistinguishable from the miscompilation csmith exists to
+		// find -- a false positive in a bug-hunting tool.
+		if (!ofile) {
+			cerr << "csmith: cannot open wrapper.h for writing" << endl;
+			exit(1);
+		}
 		ofile << "#define N_WRAP " << SafeOpFlags::wrapper_names.size() << std::endl;
 		ofile.close();
+		if (!ofile) {
+			cerr << "csmith: failed to write wrapper.h" << endl;
+			exit(1);
+		}
 	}
 }
 
