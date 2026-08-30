@@ -35,6 +35,9 @@
 #include "Common.h"
 #include <cassert>
 #include <sstream>
+// iostream/cstdlib back the token validation in split_int_string.
+#include <iostream>
+#include <cstdlib>
 
 using namespace std;
 
@@ -160,6 +163,33 @@ StringUtils::split_int_string(const string &str, vector<int> &values, string sep
 		pos = find_any_char(str, pos, sep_chars);
 		std::string s = str.substr(start_pos, (pos - start_pos));
 		if (!s.empty()) {
+			// Validate before converting. str2int() returns -1 when the
+			// stringstream extraction fails, and that -1 is indistinguishable
+			// from a genuinely parsed value, so the sole caller
+			// (--safe-math-wrapper) accepted "1,abc,3" as the id list {1, -1, 3}:
+			// the mistyped entry became an id that matches no wrapper, so that
+			// wrapper was silently left disabled and the run quietly exercised
+			// something other than what was requested.
+			//
+			// Trailing/garbage characters are rejected too, so "1,2x" cannot be
+			// read as {1, 2}. Parenthesised forms are still delegated to
+			// str2int(), which strips them.
+			bool valid;
+			if (s[0] == '(') {
+				valid = (s[s.length() - 1] == ')');
+			} else {
+				const char *begin = s.c_str();
+				char *end = NULL;
+				errno = 0;
+				long parsed = strtol(begin, &end, s.compare(0, 2, "0x") == 0 ? 16 : 10);
+				valid = (end != begin && *end == '\0' && errno != ERANGE);
+				(void)parsed;
+			}
+			if (!valid) {
+				std::cerr << "csmith: not a valid integer in list: \"" << s
+				          << "\"" << std::endl;
+				exit(1);
+			}
 			values.push_back(str2int(s));
 		}
 		if (pos == string::npos)

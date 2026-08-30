@@ -87,6 +87,9 @@ FUTURE:
 #include <fstream>
 #include <cstring>
 #include <cstdio>
+// strtoul/errno back the argument parsing in parse_int_arg below.
+#include <cstdlib>
+#include <cerrno>
 
 #include "Common.h"
 
@@ -130,13 +133,55 @@ bool parse_string_arg(const char *arg, string &s)
 static bool
 parse_int_arg(char *arg, unsigned long *ret)
 {
-	int res;
-	res = sscanf (arg, "%lu", ret);
-
-	if (res == 0) {
-		cout << "expected integer at arg position " << endl;
+	// Previously: sscanf(arg, "%lu", ret) with only `res == 0` treated as
+	// failure. Three separate ways for a bad argument to be accepted:
+	//   * sscanf returns EOF (-1), not 0, when the input is empty, so `--seed ""`
+	//     passed the check while leaving *ret with whatever the caller's
+	//     uninitialised local held -- undefined behaviour, and in practice a
+	//     silently different seed than the one the user asked to reproduce.
+	//   * "%lu" stops at the first non-digit, so "1000x" and "12 34" were
+	//     accepted as 1000 and 12 with the remainder dropped.
+	//   * "%lu" accepts a leading '-' and wraps it, so "--max-funcs -1" became
+	//     18446744073709551615.
+	// strtoul with explicit endptr/errno checks rejects all three.
+	if (arg == NULL || *arg == '\0') {
+		cout << "expected integer argument, got an empty value" << endl;
 		return false;
 	}
+
+	// Reject a leading sign before strtoul sees it: strtoul itself happily wraps
+	// "-1" around to ULONG_MAX.
+	const char *p = arg;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p == '-' || *p == '+') {
+		cout << "expected a non-negative integer, got \"" << arg << "\"" << endl;
+		return false;
+	}
+
+	char *end = NULL;
+	errno = 0;
+	unsigned long value = strtoul(arg, &end, 10);
+
+	if (end == arg) {
+		cout << "expected an integer, got \"" << arg << "\"" << endl;
+		return false;
+	}
+	// Trailing characters, other than whitespace, mean the operator wrote
+	// something other than a plain integer; do not guess at what they meant.
+	while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
+		end++;
+	if (*end != '\0') {
+		cout << "unexpected trailing characters in integer argument \""
+		     << arg << "\"" << endl;
+		return false;
+	}
+	if (errno == ERANGE) {
+		cout << "integer argument out of range: \"" << arg << "\"" << endl;
+		return false;
+	}
+
+	*ret = value;
 	return true;
 }
 

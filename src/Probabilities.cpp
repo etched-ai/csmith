@@ -37,6 +37,8 @@
 #include <iostream>
 #include <set>
 #include <algorithm>
+// exit() is used when a probability-table dump cannot be written.
+#include <cstdlib>
 #include "StringUtils.h"
 #include "ProbabilityTable.h"
 #include "Statement.h"
@@ -1093,11 +1095,24 @@ Probabilities::dump_default_probabilities(const string &fname)
 {
 	assert(!fname.empty());
 	ofstream out(fname.c_str());
+	// The stream was never checked. A path in a non-existent or unwritable
+	// directory produced no file and no diagnostic, and csmith still exited 0 --
+	// so a fuzzing run configured to record its probability table for later
+	// reproduction silently recorded nothing.
+	if (!out) {
+		cerr << "csmith: cannot open " << fname << " for writing" << endl;
+		exit(1);
+	}
 
-	std::map<ProbName, ProbElem*>::iterator i; 
+	std::map<ProbName, ProbElem*>::iterator i;
 	for (i = probabilities_.begin(); i != probabilities_.end(); ++i) {
 		(*i).second->dump_default(out);
 		out << std::endl << std::endl;
+	}
+	out.close();
+	if (!out) {
+		cerr << "csmith: failed to write " << fname << endl;
+		exit(1);
 	}
 }
 
@@ -1106,12 +1121,24 @@ Probabilities::dump_actual_probabilities(const string &fname, unsigned long seed
 {
 	assert(!fname.empty());
 	ofstream out(fname.c_str());
+	// Same unchecked-stream problem as dump_default_probabilities above. This one
+	// matters more: this file records the seed and the exact probability table
+	// used for a run, and is the only way to reproduce it afterwards.
+	if (!out) {
+		cerr << "csmith: cannot open " << fname << " for writing" << endl;
+		exit(1);
+	}
 	out << "# Seed: " << seed << std::endl << std::endl;
 
 	std::map<ProbName, ProbElem*>::iterator i;
 	for (i = probabilities_.begin(); i != probabilities_.end(); ++i) {
 		(*i).second->dump_val(out);
 		out << std::endl << std::endl;
+	}
+	out.close();
+	if (!out) {
+		cerr << "csmith: failed to write " << fname << endl;
+		exit(1);
 	}
 }
 
